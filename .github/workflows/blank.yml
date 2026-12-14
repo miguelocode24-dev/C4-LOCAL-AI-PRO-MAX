@@ -1,54 +1,70 @@
-name: Android Pro Build
+name: C4 LOCAL AI PRO MAX - Build
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+permissions:
+  contents: read
 
 jobs:
-  build:
+  verify-and-build:
     runs-on: ubuntu-latest
-    env:
-      ORG_GRADLE_PROJECT_daemon: "false"
+    timeout-minutes: 45
 
     steps:
-      - name: Checkout Source Code
+      - name: Descargar el repositorio
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      - name: Set up JDK 17
+      - name: Verificar archivos del proyecto
+        shell: bash
+        run: |
+          echo "=== ESTRUCTURA DEL PROYECTO ==="
+          find . -maxdepth 4 -type f \
+            ! -path './.git/*' | sort | head -300
+
+          echo "=== BUSCAR CONFIGURACIÓN ANDROID ==="
+          if ! find . -name settings.gradle \
+            -o -name settings.gradle.kts \
+            | grep -q .; then
+            echo "::error::No se encontró settings.gradle"
+            exit 1
+          fi
+
+      - name: Configurar Java
         uses: actions/setup-java@v4
         with:
+          distribution: temurin
           java-version: '17'
-          distribution: 'temurin'
-          cache: gradle
 
-      - name: Setup Android SDK & NDK
-        uses: android-actions/setup-android@v3
-        with:
-          ndk-version: '26.1.10909125'
+      - name: Configurar Gradle
+        uses: gradle/actions/setup-gradle@v6
 
-      - name: Generate Debug Keystore for Release Signing
+      - name: Comprobar wrapper
+        shell: bash
         run: |
-          keytool -genkeypair -alias androiddebugkey -keyalg RSA -keysize 2048 \
-            -validity 10000 -keystore ~/.android/debug.keystore \
-            -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
+          if [ ! -f ./gradlew ]; then
+            echo "::error::Falta gradlew en la raíz"
+            exit 1
+          fi
+          chmod +x ./gradlew
+          ./gradlew --version
 
-      - name: Grant Execute Permissions
-        run: chmod +x gradlew
+      - name: Ejecutar pruebas
+        run: ./gradlew test
 
-      - name: Build Release APK
-        run: ./gradlew assembleRelease --no-daemon --stacktrace
+      - name: Compilar APK debug
+        run: ./gradlew assembleDebug
 
-      - name: Upload Signed APK Artifact
+      - name: Publicar APK y reportes
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: app-release-signed
-          path: app/build/outputs/apk/release/*.apk
+          name: C4-LOCAL-AI-PRO-MAX-build
+          path: |
+            **/build/outputs/apk/debug/*.apk
+            **/build/reports/tests/**
+          if-no-files-found: warn
           retention-days: 7
